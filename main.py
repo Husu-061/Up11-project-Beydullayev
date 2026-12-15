@@ -136,25 +136,28 @@ def create_card(product, discount, new_price, sizes, main_window):
     details_btn.clicked.connect(lambda checked=False, pid=product[0]: main_window.open_product_card(pid))
     price_box.addWidget(details_btn)
 
-    size_combo = QComboBox()
-    size_combo.setStyleSheet("""
-        QComboBox { background-color: #FFFFFF; color: #000000; padding: 5px; border: 1px solid #CCC; border-radius: 4px; font-family: Calibri; }
-        QComboBox QAbstractItemView { background-color: #FFFFFF; color: #000000; selection-background-color: #70B2AF; selection-color: white; }
-    """)
-    for size_id, size_value in sizes:
-        size_combo.addItem(str(size_value), size_id)
-    price_box.addWidget(size_combo)
+    # --- ГОСТЬ НЕ ВИДИТ ВЫБОР РАЗМЕРА И КНОПКУ ЗАКАЗА ---
+    if main_window.role_id != 0:
+        size_combo = QComboBox()
+        size_combo.setStyleSheet("""
+            QComboBox { background-color: #FFFFFF; color: #000000; padding: 5px; border: 1px solid #CCC; border-radius: 4px; font-family: Calibri; }
+            QComboBox QAbstractItemView { background-color: #FFFFFF; color: #000000; selection-background-color: #70B2AF; selection-color: white; }
+        """)
+        for size_id, size_value in sizes:
+            size_combo.addItem(str(size_value), size_id)
+        price_box.addWidget(size_combo)
 
-    order_btn = QPushButton("Оформить заказ")
-    if total_quantity == 0:
-        order_btn.setEnabled(False)
-        order_btn.setText("Нет в наличии")
-        order_btn.setStyleSheet("QPushButton { background-color: #999999; color: white; padding: 5px 10px; border-radius: 4px; font-weight: bold; margin-top: 5px; font-family: Calibri; }")
-    else:
-        order_btn.setStyleSheet("QPushButton { background-color: #70B2AF; color: white; padding: 5px 10px; border-radius: 4px; font-weight: bold; margin-top: 5px; font-family: Calibri; }")
-        order_btn.clicked.connect(lambda checked, pid=product[0], sc=size_combo: main_window.add_to_order(pid, sc.currentData()))
+        order_btn = QPushButton("Оформить заказ")
+        if total_quantity == 0:
+            order_btn.setEnabled(False)
+            order_btn.setText("Нет в наличии")
+            order_btn.setStyleSheet("QPushButton { background-color: #999999; color: white; padding: 5px 10px; border-radius: 4px; font-weight: bold; margin-top: 5px; font-family: Calibri; }")
+        else:
+            order_btn.setStyleSheet("QPushButton { background-color: #70B2AF; color: white; padding: 5px 10px; border-radius: 4px; font-weight: bold; margin-top: 5px; font-family: Calibri; }")
+            order_btn.clicked.connect(lambda checked, pid=product[0], sc=size_combo: main_window.add_to_order(pid, sc.currentData()))
+        price_box.addWidget(order_btn)
+    # ----------------------------------------------------
 
-    price_box.addWidget(order_btn)
     card_layout.addLayout(price_box)
     card.setLayout(card_layout)
 
@@ -175,7 +178,7 @@ class ProductCard(QDialog):
         self.db = parent.db if parent else Database()
         self.current_price = 0.0
         self.setWindowTitle("Карточка товара")
-        self.resize(400, 700)
+        self.resize(400, 650)
         self.setup_ui()
         self.load_product(product_id)
 
@@ -231,16 +234,18 @@ class ProductCard(QDialog):
             self.load_image_button.clicked.connect(self.load_image)
             layout.addWidget(self.load_image_button)
 
-            # ЗАДАНИЕ 1.1: Кнопка «Удалить»
             self.delete_button = QPushButton("Удалить товар")
             self.delete_button.setStyleSheet("QPushButton { background-color: #D32F2F; color: white; padding: 8px; border-radius: 5px; font-weight: bold; margin-top: 5px; }")
             self.delete_button.clicked.connect(self.delete_product)
             layout.addWidget(self.delete_button)
 
-        self.add_button = QPushButton("Добавить в корзину")
-        self.add_button.setStyleSheet("QPushButton { background-color: #70B2AF; color: white; padding: 10px; border-radius: 5px; font-weight: bold; font-size: 16px; margin-top: 10px; }")
-        self.add_button.clicked.connect(self.add_selected_to_cart)
-        layout.addWidget(self.add_button)
+        # --- ГОСТЬ НЕ ВИДИТ КНОПКУ "ДОБАВИТЬ В КОРЗИНУ" ---
+        if self.role_id != 0:
+            self.add_button = QPushButton("Добавить в корзину")
+            self.add_button.setStyleSheet("QPushButton { background-color: #70B2AF; color: white; padding: 10px; border-radius: 5px; font-weight: bold; font-size: 16px; margin-top: 10px; }")
+            self.add_button.clicked.connect(self.add_selected_to_cart)
+            layout.addWidget(self.add_button)
+        # ---------------------------------------------------
 
         self.setLayout(layout)
 
@@ -305,7 +310,7 @@ class ProductCard(QDialog):
         
         self.quantity_spin.setMaximum(max(1, int(total_quantity)))
         
-        if total_quantity == 0:
+        if total_quantity == 0 and self.role_id != 0:
             self.add_button.setEnabled(False)
             self.add_button.setText("Нет в наличии")
             self.add_button.setStyleSheet("QPushButton { background-color: #999999; color: white; padding: 10px; border-radius: 5px; font-weight: bold; font-size: 16px; margin-top: 10px; }")
@@ -362,7 +367,6 @@ class ProductCard(QDialog):
         QMessageBox.information(self, "Успех", "Изображение успешно загружено.")
 
     def delete_product(self):
-        """ЗАДАНИЕ 2.1: Удаляет товар из БД."""
         reply = QMessageBox.question(
             self, "Удаление товара",
             f"Вы уверены, что хотите удалить товар «{self.name_label.text()}»?",
@@ -378,23 +382,16 @@ class ProductCard(QDialog):
 
         try:
             cursor = conn.cursor()
-            
-            # 1. Сначала удаляем остатки на складе (это не история, это можно удалять)
             cursor.execute("DELETE FROM stock_items WHERE product_id = %s", (self.product_id,))
-            
-            # 2. Пытаемся удалить сам товар
             cursor.execute("DELETE FROM products WHERE product_id = %s", (self.product_id,))
-            
             conn.commit()
             cursor.close()
             QMessageBox.information(self, "Успех", "Товар успешно удалён")
             self.accept()
             if self.parent_window:
                 self.parent_window.load_products()
-                
         except psycopg2.errors.ForeignKeyViolation:
             conn.rollback()
-            # Если мы попали сюда, значит, товар есть в order_items
             QMessageBox.critical(
                 self, "Ошибка",
                 "Товар нельзя удалить: он есть в заказах. Сначала удалите заказы, содержащие этот товар."
@@ -616,6 +613,22 @@ class MainWindow(QMainWindow):
         self.orders_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         orders_layout.addWidget(self.orders_table)
 
+        # ===== ЗАДАНИЕ 1.1: вложенный QStackedWidget для ролей =====
+        self.manager_page = QWidget()
+        manager_layout = QVBoxLayout(self.manager_page)
+        manager_layout.addWidget(QLabel("Страница менеджера"))
+
+        self.admin_page = QWidget()
+        admin_layout = QVBoxLayout(self.admin_page)
+        admin_layout.addWidget(QLabel("Страница администратора"))
+
+        self.role_stack = QStackedWidget()
+        self.role_stack.addWidget(self.manager_page)   # индекс 0
+        self.role_stack.addWidget(self.admin_page)     # индекс 1
+
+        orders_layout.addWidget(self.role_stack)
+        # =========================================================
+
         self.orders_page.setLayout(orders_layout)
         self.stacked_widget.addWidget(self.orders_page)
 
@@ -670,7 +683,6 @@ class MainWindow(QMainWindow):
         self.total_label.setText(f"Итого: {total:.2f} ₽")
 
     def confirm_order(self):
-        """Сохраняет заказ, проверяет остатки и обновляет склад."""
         if self.cart_table.rowCount() == 0:
             QMessageBox.warning(self, "Ошибка", "Корзина пуста")
             return
@@ -890,27 +902,49 @@ class MainWindow(QMainWindow):
         finally:
             self.db.release_connection(conn)
 
+    # ===== ЗАДАНИЕ 2.1: разграничение доступа =====
     def setup_role_interface(self):
-        for btn in [self.my_orders_button, self.manager_button, self.admin_button, self.cart_button]:
+        # 1) Прячем всё по умолчанию (безопасно для гостя)
+        for btn in [self.my_orders_button, self.manager_button,
+                    self.admin_button, self.cart_button]:
             btn.hide()
             btn.setEnabled(False)
-        if self.role_id == 1:
+
+        self.role_stack.hide()
+
+        # 2) Показываем по роли
+        if self.role_id == 1:                 # Администратор
             self.admin_button.show()
             self.admin_button.setEnabled(True)
             self.manager_button.show()
             self.manager_button.setEnabled(True)
             self.cart_button.show()
             self.cart_button.setEnabled(True)
-        elif self.role_id == 2:
+            self.role_stack.show()
+            self.role_stack.setCurrentIndex(1)   # admin_page
+
+        elif self.role_id == 2:               # Менеджер
             self.manager_button.show()
             self.manager_button.setEnabled(True)
             self.cart_button.show()
             self.cart_button.setEnabled(True)
-        elif self.role_id == 3:
+            self.role_stack.show()
+            self.role_stack.setCurrentIndex(0)   # manager_page
+
+        elif self.role_id == 3:               # Клиент
             self.my_orders_button.show()
             self.my_orders_button.setEnabled(True)
             self.cart_button.show()
             self.cart_button.setEnabled(True)
+            # role_stack скрыт — клиент не видит страниц менеджера/админа
+
+        elif self.role_id == 0:               # Гость
+            # Всё уже скрыто выше — ничего не показываем
+            pass
+
+        else:                                 # Неизвестная роль — всё скрыто
+            pass
+    # ================================================
 
     def toggle_theme(self):
         app = QApplication.instance()
