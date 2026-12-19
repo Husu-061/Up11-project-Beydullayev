@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QVBoxLayout,
                                QCheckBox, QComboBox, QLineEdit, QStackedWidget, 
                                QSizePolicy, QTableWidget, QTableWidgetItem, 
                                QHeaderView, QMessageBox, QDialog, QSpinBox,
-                               QFileDialog)
+                               QFileDialog, QAbstractItemView)
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtCore import Qt, QStandardPaths
 from database import Database
@@ -136,7 +136,6 @@ def create_card(product, discount, new_price, sizes, main_window):
     details_btn.clicked.connect(lambda checked=False, pid=product[0]: main_window.open_product_card(pid))
     price_box.addWidget(details_btn)
 
-    # --- ГОСТЬ НЕ ВИДИТ ВЫБОР РАЗМЕРА И КНОПКУ ЗАКАЗА ---
     if main_window.role_id != 0:
         size_combo = QComboBox()
         size_combo.setStyleSheet("""
@@ -156,7 +155,7 @@ def create_card(product, discount, new_price, sizes, main_window):
             order_btn.setStyleSheet("QPushButton { background-color: #70B2AF; color: white; padding: 5px 10px; border-radius: 4px; font-weight: bold; margin-top: 5px; font-family: Calibri; }")
             order_btn.clicked.connect(lambda checked, pid=product[0], sc=size_combo: main_window.add_to_order(pid, sc.currentData()))
         price_box.addWidget(order_btn)
-    # ----------------------------------------------------
+
 
     card_layout.addLayout(price_box)
     card.setLayout(card_layout)
@@ -601,19 +600,21 @@ class MainWindow(QMainWindow):
         # Страница 2: Заказы
         self.orders_page = QWidget()
         orders_layout = QVBoxLayout()
-        title_orders = QLabel("Мои заказы")
+        title_orders = QLabel("Заказы")
         title_orders.setStyleSheet("font-size: 24px; font-weight: bold; color: black; margin: 10px;")
         title_orders.setAlignment(Qt.AlignmentFlag.AlignCenter)
         orders_layout.addWidget(title_orders)
 
+
         self.orders_table = QTableWidget()
-        self.orders_table.setColumnCount(6)
-        self.orders_table.setHorizontalHeaderLabels(["№ Заказа", "Дата", "Товар", "Кол-во", "Цена", "Действие"])
+        self.orders_table.setColumnCount(4)
+        self.orders_table.setHorizontalHeaderLabels(["Дата", "ФИО клиента", "Сумма", "Статус"])
         self.orders_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.orders_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.orders_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.orders_table.cellClicked.connect(self.on_order_click)  
         orders_layout.addWidget(self.orders_table)
-
-        # ===== ЗАДАНИЕ 1.1: вложенный QStackedWidget для ролей =====
+  
         self.manager_page = QWidget()
         manager_layout = QVBoxLayout(self.manager_page)
         manager_layout.addWidget(QLabel("Страница менеджера"))
@@ -627,7 +628,7 @@ class MainWindow(QMainWindow):
         self.role_stack.addWidget(self.admin_page)     # индекс 1
 
         orders_layout.addWidget(self.role_stack)
-        # =========================================================
+        # ===========================================================
 
         self.orders_page.setLayout(orders_layout)
         self.stacked_widget.addWidget(self.orders_page)
@@ -820,30 +821,102 @@ class MainWindow(QMainWindow):
         if 0 <= index < len(titles):
             self.setWindowTitle(titles[index])
 
+    # ===== ЗАДАНИЕ 2.1: load_orders с LEFT JOIN + CONCAT_WS =====
     def load_orders(self):
         self.orders_table.setRowCount(0)
-        if not self.user_id:
+        conn = self.db.get_connection()
+        if not conn:
             return
-        query = """
-            SELECT o.order_id, o.order_date, p.name, oi.quantity, oi.price
-            FROM orders o
-            JOIN order_items oi ON o.order_id = oi.order_id
-            JOIN products p ON oi.product_id = p.product_id
-            WHERE o.user_id = %s
-            ORDER BY o.order_id DESC
-        """
-        result = self.db.execute_query(query, (self.user_id,))
-        if not result:
+        try:
+            cursor = conn.cursor()
+            # Менеджер и админ видят все заказы; клиент — только свои
+            if self.role_id in (1, 2):
+                cursor.execute("""
+                    SELECT o.order_id, o.order_date,
+                           CONCAT_WS(' ', u.last_name, u.first_name, u.middle_name) AS full_name,
+                           COALESCE(SUM(oi.quantity * oi.price), 0) AS total,
+                           o.status
+                    FROM orders o
+                    LEFT JOIN users u ON o.user_id = u.user_id
+                    LEFT JOIN order_items oi ON o.order_id = oi.order_id
+                    GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name, o.status
+                    ORDER BY o.order_date DESC
+                """)
+            elif self.user_id:
+                cursor.execute("""
+                    SELECT o.order_id, o.order_date,
+                           CONCAT_WS(' ', u.last_name, u.first_name, u.middle_name) AS full_name,
+                           COALESCE(SUM(oi.quantity * oi.price), 0) AS total,
+                           o.status
+                    FROM orders o
+                    LEFT JOIN users u ON o.user_id = u.user_id
+                    LEFT JOIN order_items oi ON o.order_id = oi.order_id
+                    WHERE o.user_id = %s
+                    GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name, o.status
+                    ORDER BY o.order_date DESC
+                """, (self.user_id,))
+            else:
+                cursor.close()
+                return
+            orders = cursor.fetchall()
+            cursor.close()
+        except Exception as e:
+            print(f"Ошибка загрузки заказов: {e}")
             return
-        for row, data in enumerate(result):
-            self.orders_table.insertRow(row)
-            for col, value in enumerate(data):
-                self.orders_table.setItem(row, col, QTableWidgetItem(str(value)))
-            order_id = data[0]
-            delete_btn = QPushButton("Удалить")
-            delete_btn.setStyleSheet("background-color: #D32F2F; color: white; padding: 3px; border-radius: 3px;")
-            delete_btn.clicked.connect(lambda checked, oid=order_id: self.delete_order(oid))
-            self.orders_table.setCellWidget(row, 5, delete_btn)
+        finally:
+            self.db.release_connection(conn)
+
+        self.orders_table.setRowCount(len(orders))
+        for row, (order_id, order_date, full_name, total, status) in enumerate(orders):
+            item_date = QTableWidgetItem(str(order_date))
+            item_date.setData(Qt.ItemDataRole.UserRole, order_id)   # прячем order_id в data
+            self.orders_table.setItem(row, 0, item_date)
+            self.orders_table.setItem(row, 1, QTableWidgetItem(full_name or "—"))
+            self.orders_table.setItem(row, 2, QTableWidgetItem(f"{float(total):.2f} ₽"))
+            self.orders_table.setItem(row, 3, QTableWidgetItem(status or "Новый"))
+    # ===========================================================
+
+    # ===== ЗАДАНИЕ 3.1: клик по заказу → состав =====
+    def on_order_click(self, row, column):
+        item = self.orders_table.item(row, 0)
+        if item is None:
+            return
+        order_id = item.data(Qt.ItemDataRole.UserRole)
+        if order_id is None:
+            try:
+                order_id = int(item.text())
+            except (ValueError, TypeError):
+                return
+        self.load_order_details(int(order_id))
+
+    def load_order_details(self, order_id):
+        """Состав заказа (РТ 37). Пока — диалог."""
+        conn = self.db.get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT p.name, oi.quantity, oi.price, (oi.quantity * oi.price) AS sum
+                FROM order_items oi
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE oi.order_id = %s
+            """, (order_id,))
+            rows = cursor.fetchall()
+            cursor.close()
+        except Exception as e:
+            print(f"Ошибка загрузки состава: {e}")
+            return
+        finally:
+            self.db.release_connection(conn)
+
+        text = f"Состав заказа №{order_id}:\n\n"
+        for name, qty, price, s in rows:
+            text += f"{name} — {qty} шт. × {float(price):.2f} ₽ = {float(s):.2f} ₽\n"
+        if not rows:
+            text += "Позиций нет."
+        QMessageBox.information(self, f"Заказ №{order_id}", text)
+    # =================================================
 
     def delete_order(self, order_id):
         reply = QMessageBox.question(self, "Удаление заказа", 
@@ -902,9 +975,8 @@ class MainWindow(QMainWindow):
         finally:
             self.db.release_connection(conn)
 
-    # ===== ЗАДАНИЕ 2.1: разграничение доступа =====
+    # ===== ЗАДАНИЕ 2.1 (из прошлой пары): разграничение доступа =====
     def setup_role_interface(self):
-        # 1) Прячем всё по умолчанию (безопасно для гостя)
         for btn in [self.my_orders_button, self.manager_button,
                     self.admin_button, self.cart_button]:
             btn.hide()
@@ -912,7 +984,6 @@ class MainWindow(QMainWindow):
 
         self.role_stack.hide()
 
-        # 2) Показываем по роли
         if self.role_id == 1:                 # Администратор
             self.admin_button.show()
             self.admin_button.setEnabled(True)
@@ -921,7 +992,7 @@ class MainWindow(QMainWindow):
             self.cart_button.show()
             self.cart_button.setEnabled(True)
             self.role_stack.show()
-            self.role_stack.setCurrentIndex(1)   # admin_page
+            self.role_stack.setCurrentIndex(1)
 
         elif self.role_id == 2:               # Менеджер
             self.manager_button.show()
@@ -929,22 +1000,20 @@ class MainWindow(QMainWindow):
             self.cart_button.show()
             self.cart_button.setEnabled(True)
             self.role_stack.show()
-            self.role_stack.setCurrentIndex(0)   # manager_page
+            self.role_stack.setCurrentIndex(0)
 
         elif self.role_id == 3:               # Клиент
             self.my_orders_button.show()
             self.my_orders_button.setEnabled(True)
             self.cart_button.show()
             self.cart_button.setEnabled(True)
-            # role_stack скрыт — клиент не видит страниц менеджера/админа
 
         elif self.role_id == 0:               # Гость
-            # Всё уже скрыто выше — ничего не показываем
             pass
 
-        else:                                 # Неизвестная роль — всё скрыто
+        else:
             pass
-    # ================================================
+    # =============================================================
 
     def toggle_theme(self):
         app = QApplication.instance()
