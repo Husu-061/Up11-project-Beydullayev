@@ -544,6 +544,94 @@ class OrderDetailsDialog(QDialog):
         self.load_total(self.order_id)
 
 
+# ===== ЗАДАНИЕ 1.1, 2.1, 3.1: диалог добавления заказа =====
+class AddOrderDialog(QDialog):
+    def __init__(self, parent=None, db=None):
+        super().__init__(parent)
+        self.db = db if db else Database()
+        self.setWindowTitle("Добавить заказ")
+        self.resize(400, 250)
+        self.setup_ui()
+
+    def setup_ui(self):
+        layout = QVBoxLayout()
+
+        layout.addWidget(QLabel("Клиент:"))
+        self.client_combo = QComboBox()
+        conn = self.db.get_connection()
+        if conn:
+            try:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    SELECT user_id, CONCAT_WS(' ', last_name, first_name)
+                    FROM users
+                    WHERE role_id = 3
+                    ORDER BY last_name
+                """)
+                for user in cursor.fetchall():
+                    self.client_combo.addItem(user[1], user[0])
+                cursor.close()
+            except Exception as e:
+                print(f"Ошибка загрузки клиентов: {e}")
+            finally:
+                self.db.release_connection(conn)
+        layout.addWidget(self.client_combo)
+
+        layout.addWidget(QLabel("Статус:"))
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
+        self.status_combo.setCurrentIndex(0)
+        layout.addWidget(self.status_combo)
+
+        layout.addStretch()
+
+        buttons_layout = QHBoxLayout()
+        self.save_btn = QPushButton("Сохранить")
+        self.save_btn.setStyleSheet("background-color: #70B2AF; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
+        self.save_btn.clicked.connect(self.save_order)
+        buttons_layout.addWidget(self.save_btn)
+
+        self.cancel_btn = QPushButton("Отмена")
+        self.cancel_btn.setStyleSheet("background-color: #999999; color: white; padding: 8px; border-radius: 5px;")
+        self.cancel_btn.clicked.connect(self.reject)
+        buttons_layout.addWidget(self.cancel_btn)
+        layout.addLayout(buttons_layout)
+
+        self.setLayout(layout)
+
+    def save_order(self):
+        client_id = self.client_combo.currentData()
+        if client_id is None:
+            QMessageBox.warning(self, "Ошибка", "Выберите клиента")
+            return
+        status = self.status_combo.currentText()
+        conn = self.db.get_connection()
+        if not conn:
+            QMessageBox.critical(self, "Ошибка", "Нет подключения к БД")
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO orders (order_date, user_id, status) VALUES (%s, %s, %s) RETURNING order_id",
+                (date.today(), client_id, status)
+            )
+            res = cursor.fetchone()
+            if res is None:
+                conn.rollback()
+                QMessageBox.critical(self, "Ошибка", "Не удалось получить order_id")
+                return
+            order_id = res[0]
+            conn.commit()
+            cursor.close()
+            QMessageBox.information(self, "Успех", f"Заказ №{order_id} добавлен")
+            self.accept()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при сохранении заказа: {e}")
+        finally:
+            self.db.release_connection(conn)
+# ============================================================
+
 class MainWindow(QMainWindow):
     def __init__(self, user_id=None, role_id=None, full_name=None, role_name=None, db=None):
         super().__init__()
@@ -746,6 +834,13 @@ class MainWindow(QMainWindow):
         self.orders_table.cellClicked.connect(self.on_order_click)
         orders_layout.addWidget(self.orders_table)
 
+        # ===== ЗАДАНИЕ 4.1: кнопка «Добавить заказ» =====
+        self.add_order_btn = QPushButton("Добавить заказ")
+        self.add_order_btn.setStyleSheet("background-color: #70B2AF; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
+        self.add_order_btn.clicked.connect(self.open_add_order_dialog)
+        orders_layout.addWidget(self.add_order_btn)
+        # ==================================================
+
         self.manager_page = QWidget()
         manager_layout = QVBoxLayout(self.manager_page)
         manager_layout.addWidget(QLabel("Страница менеджера"))
@@ -769,6 +864,11 @@ class MainWindow(QMainWindow):
 
         self.stacked_widget.setCurrentIndex(0)
         self.update_title(0)
+
+    def open_add_order_dialog(self):
+        dialog = AddOrderDialog(self, self.db)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.load_orders()
 
     def add_to_cart(self, name, quantity, price, product_id, size_id=None):
         row = self.cart_table.rowCount()
@@ -998,7 +1098,7 @@ class MainWindow(QMainWindow):
             return
         dialog = OrderDetailsDialog(order_id, self, self.db)
         dialog.exec()
-        self.load_orders()   # обновить список после закрытия диалога
+        self.load_orders()
 
     def delete_order(self, order_id):
         reply = QMessageBox.question(self, "Удаление заказа",
@@ -1066,6 +1166,7 @@ class MainWindow(QMainWindow):
             btn.setEnabled(False)
 
         self.role_stack.hide()
+        self.add_order_btn.hide()
 
         if self.role_id == 1:
             self.admin_button.show()
@@ -1076,6 +1177,7 @@ class MainWindow(QMainWindow):
             self.cart_button.setEnabled(True)
             self.role_stack.show()
             self.role_stack.setCurrentIndex(1)
+            self.add_order_btn.show()
         elif self.role_id == 2:
             self.manager_button.show()
             self.manager_button.setEnabled(True)
@@ -1083,6 +1185,7 @@ class MainWindow(QMainWindow):
             self.cart_button.setEnabled(True)
             self.role_stack.show()
             self.role_stack.setCurrentIndex(0)
+            self.add_order_btn.show()
         elif self.role_id == 3:
             self.my_orders_button.show()
             self.my_orders_button.setEnabled(True)
