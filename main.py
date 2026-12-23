@@ -754,7 +754,6 @@ class AddOrderDialog(QDialog):
             self.db.release_connection(conn)
 
 
-# ===== ЗАДАНИЕ 1.1, 2.1, 3.1: диалог редактирования заказа =====
 class EditOrderDialog(QDialog):
     def __init__(self, order_id, parent=None, db=None):
         super().__init__(parent)
@@ -770,7 +769,6 @@ class EditOrderDialog(QDialog):
     def setup_ui(self):
         layout = QVBoxLayout()
 
-        # --- Дата + кнопка «Сохранить дату» (ЗАДАНИЕ 1.1) ---
         date_layout = QHBoxLayout()
         date_layout.addWidget(QLabel("Дата:"))
         self.date_edit = QDateEdit()
@@ -783,7 +781,6 @@ class EditOrderDialog(QDialog):
         date_layout.addWidget(self.save_date_btn)
         layout.addLayout(date_layout)
 
-        # --- Клиент ---
         layout.addWidget(QLabel("Клиент:"))
         self.client_combo = QComboBox()
         conn = self.db.get_connection()
@@ -803,13 +800,11 @@ class EditOrderDialog(QDialog):
                 self.db.release_connection(conn)
         layout.addWidget(self.client_combo)
 
-        # --- Статус ---
         layout.addWidget(QLabel("Статус:"))
         self.status_combo = QComboBox()
         self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
         layout.addWidget(self.status_combo)
 
-        # --- Таблица состава (ЗАДАНИЕ 2.1) ---
         layout.addWidget(QLabel("Состав заказа:"))
         self.items_table = QTableWidget()
         self.items_table.setColumnCount(4)
@@ -824,13 +819,11 @@ class EditOrderDialog(QDialog):
         self.total_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         layout.addWidget(self.total_label)
 
-        # --- Кнопка «Удалить позицию» (ЗАДАНИЕ 2.1) ---
         self.remove_item_btn = QPushButton("Удалить позицию")
         self.remove_item_btn.setStyleSheet("background-color: #D32F2F; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
         self.remove_item_btn.clicked.connect(self.remove_item)
         layout.addWidget(self.remove_item_btn)
 
-        # --- Кнопки «Сохранить» (клиент/статус) и «Отмена» ---
         buttons_layout = QHBoxLayout()
         self.save_btn = QPushButton("Сохранить (клиент/статус)")
         self.save_btn.setStyleSheet("background-color: #70B2AF; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
@@ -878,7 +871,6 @@ class EditOrderDialog(QDialog):
         if idx_status >= 0:
             self.status_combo.setCurrentIndex(idx_status)
 
-    # ===== ЗАДАНИЕ 1.1: изменение даты =====
     def save_date(self):
         order_date = self.date_edit.date().toString("yyyy-MM-dd")
         conn = self.db.get_connection()
@@ -900,7 +892,6 @@ class EditOrderDialog(QDialog):
         finally:
             self.db.release_connection(conn)
 
-    # ===== ЗАДАНИЕ 2.1: загрузка состава и суммы =====
     def load_order_details(self):
         conn = self.db.get_connection()
         if not conn:
@@ -954,7 +945,6 @@ class EditOrderDialog(QDialog):
             self.db.release_connection(conn)
         self.total_label.setText(f"Итого: {float(total):.2f} ₽")
 
-    # ===== ЗАДАНИЕ 2.1: удаление позиции =====
     def remove_item(self):
         row = self.items_table.currentRow()
         if row < 0:
@@ -992,7 +982,6 @@ class EditOrderDialog(QDialog):
         self.load_order_details()
         self.load_total()
 
-    # ===== из прошлой пары: сохранение клиента/статуса =====
     def save_order(self):
         client_id = self.client_combo.currentData()
         if client_id is None:
@@ -1018,7 +1007,6 @@ class EditOrderDialog(QDialog):
             QMessageBox.critical(self, "Ошибка", f"Ошибка при обновлении заказа: {e}")
         finally:
             self.db.release_connection(conn)
-# ==============================================================
 
 
 class MainWindow(QMainWindow):
@@ -1233,6 +1221,13 @@ class MainWindow(QMainWindow):
         self.edit_order_btn.clicked.connect(self.open_edit_order_dialog)
         orders_layout.addWidget(self.edit_order_btn)
 
+        # ===== ЗАДАНИЕ 1.1 / 2.1: кнопка «Удалить заказ» (только админ) =====
+        self.delete_order_btn = QPushButton("Удалить заказ")
+        self.delete_order_btn.setStyleSheet("background-color: #D32F2F; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
+        self.delete_order_btn.clicked.connect(self.on_delete_order_click)
+        orders_layout.addWidget(self.delete_order_btn)
+        # =====================================================================
+
         self.manager_page = QWidget()
         manager_layout = QVBoxLayout(self.manager_page)
         manager_layout.addWidget(QLabel("Страница менеджера"))
@@ -1279,6 +1274,22 @@ class MainWindow(QMainWindow):
         dialog = EditOrderDialog(int(order_id), self, self.db)
         dialog.exec()
         self.load_orders()
+
+    def on_delete_order_click(self):
+        row = self.orders_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "Ошибка", "Выберите заказ")
+            return
+        item = self.orders_table.item(row, 0)
+        if item is None:
+            return
+        order_id = item.data(Qt.ItemDataRole.UserRole)
+        if order_id is None:
+            try:
+                order_id = int(item.text())
+            except (ValueError, TypeError):
+                return
+        self.delete_order(int(order_id))
 
     def add_to_cart(self, name, quantity, price, product_id, size_id=None):
         row = self.cart_table.rowCount()
@@ -1510,27 +1521,37 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.load_orders()
 
+    # ===== ЗАДАНИЕ 1.1, 2.1: удаление заказа =====
     def delete_order(self, order_id):
-        reply = QMessageBox.question(self, "Удаление заказа",
+        if not order_id:
+            QMessageBox.warning(self, "Ошибка", "Выберите заказ")
+            return
+
+        reply = QMessageBox.question(
+            self, "Удаление",
             f"Вы уверены, что хотите удалить заказ №{order_id}?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if reply == QMessageBox.StandardButton.Yes:
-            conn = self.db.get_connection()
-            if not conn:
-                return
-            try:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM order_items WHERE order_id = %s", (order_id,))
-                cursor.execute("DELETE FROM orders WHERE order_id = %s", (order_id,))
-                conn.commit()
-                cursor.close()
-                QMessageBox.information(self, "Успех", f"Заказ №{order_id} удален")
-                self.load_orders()
-            except Exception as e:
-                print(f"Ошибка при удалении заказа: {e}")
-                conn.rollback()
-            finally:
-                self.db.release_connection(conn)
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        conn = self.db.get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM order_items WHERE order_id = %s", (order_id,))
+            cursor.execute("DELETE FROM orders WHERE order_id = %s", (order_id,))
+            conn.commit()
+            cursor.close()
+            QMessageBox.information(self, "Успех", f"Заказ №{order_id} удалён")
+            self.load_orders()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при удалении заказа: {e}")
+        finally:
+            self.db.release_connection(conn)
+    # ==============================================
 
     def add_to_order(self, product_id, size_id):
         if not self.user_id:
@@ -1578,6 +1599,7 @@ class MainWindow(QMainWindow):
         self.role_stack.hide()
         self.add_order_btn.hide()
         self.edit_order_btn.hide()
+        self.delete_order_btn.hide()
 
         if self.role_id == 1:
             self.admin_button.show()
@@ -1590,6 +1612,7 @@ class MainWindow(QMainWindow):
             self.role_stack.setCurrentIndex(1)
             self.add_order_btn.show()
             self.edit_order_btn.show()
+            self.delete_order_btn.show()
         elif self.role_id == 2:
             self.manager_button.show()
             self.manager_button.setEnabled(True)
