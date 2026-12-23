@@ -761,19 +761,29 @@ class EditOrderDialog(QDialog):
         self.order_id = order_id
         self.db = db if db else Database()
         self.setWindowTitle("Редактировать заказ")
-        self.resize(400, 300)
+        self.resize(700, 600)
         self.setup_ui()
         self.load_order_data()
+        self.load_order_details()
+        self.load_total()
 
     def setup_ui(self):
         layout = QVBoxLayout()
 
-        layout.addWidget(QLabel("Дата:"))
+        # --- Дата + кнопка «Сохранить дату» (ЗАДАНИЕ 1.1) ---
+        date_layout = QHBoxLayout()
+        date_layout.addWidget(QLabel("Дата:"))
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
-        layout.addWidget(self.date_edit)
+        date_layout.addWidget(self.date_edit)
+        self.save_date_btn = QPushButton("Сохранить дату")
+        self.save_date_btn.setStyleSheet("background-color: #70B2AF; color: white; padding: 6px 10px; border-radius: 5px; font-weight: bold;")
+        self.save_date_btn.clicked.connect(self.save_date)
+        date_layout.addWidget(self.save_date_btn)
+        layout.addLayout(date_layout)
 
+        # --- Клиент ---
         layout.addWidget(QLabel("Клиент:"))
         self.client_combo = QComboBox()
         conn = self.db.get_connection()
@@ -793,15 +803,36 @@ class EditOrderDialog(QDialog):
                 self.db.release_connection(conn)
         layout.addWidget(self.client_combo)
 
+        # --- Статус ---
         layout.addWidget(QLabel("Статус:"))
         self.status_combo = QComboBox()
         self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
         layout.addWidget(self.status_combo)
 
-        layout.addStretch()
+        # --- Таблица состава (ЗАДАНИЕ 2.1) ---
+        layout.addWidget(QLabel("Состав заказа:"))
+        self.items_table = QTableWidget()
+        self.items_table.setColumnCount(4)
+        self.items_table.setHorizontalHeaderLabels(["Товар", "Кол-во", "Цена", "Сумма"])
+        self.items_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.items_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.items_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        layout.addWidget(self.items_table)
 
+        self.total_label = QLabel("Итого: 0 ₽")
+        self.total_label.setStyleSheet("font-size: 16px; font-weight: bold; color: black;")
+        self.total_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self.total_label)
+
+        # --- Кнопка «Удалить позицию» (ЗАДАНИЕ 2.1) ---
+        self.remove_item_btn = QPushButton("Удалить позицию")
+        self.remove_item_btn.setStyleSheet("background-color: #D32F2F; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
+        self.remove_item_btn.clicked.connect(self.remove_item)
+        layout.addWidget(self.remove_item_btn)
+
+        # --- Кнопки «Сохранить» (клиент/статус) и «Отмена» ---
         buttons_layout = QHBoxLayout()
-        self.save_btn = QPushButton("Сохранить")
+        self.save_btn = QPushButton("Сохранить (клиент/статус)")
         self.save_btn.setStyleSheet("background-color: #70B2AF; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
         self.save_btn.clicked.connect(self.save_order)
         buttons_layout.addWidget(self.save_btn)
@@ -810,8 +841,8 @@ class EditOrderDialog(QDialog):
         self.cancel_btn.setStyleSheet("background-color: #999999; color: white; padding: 8px; border-radius: 5px;")
         self.cancel_btn.clicked.connect(self.reject)
         buttons_layout.addWidget(self.cancel_btn)
-
         layout.addLayout(buttons_layout)
+
         self.setLayout(layout)
 
     def load_order_data(self):
@@ -847,8 +878,122 @@ class EditOrderDialog(QDialog):
         if idx_status >= 0:
             self.status_combo.setCurrentIndex(idx_status)
 
-    def save_order(self):
+    # ===== ЗАДАНИЕ 1.1: изменение даты =====
+    def save_date(self):
         order_date = self.date_edit.date().toString("yyyy-MM-dd")
+        conn = self.db.get_connection()
+        if not conn:
+            QMessageBox.critical(self, "Ошибка", "Нет подключения к БД")
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE orders SET order_date = %s WHERE order_id = %s",
+                (order_date, self.order_id)
+            )
+            conn.commit()
+            cursor.close()
+            QMessageBox.information(self, "Успех", "Дата обновлена")
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при обновлении даты: {e}")
+        finally:
+            self.db.release_connection(conn)
+
+    # ===== ЗАДАНИЕ 2.1: загрузка состава и суммы =====
+    def load_order_details(self):
+        conn = self.db.get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT oi.order_item_id,
+                       COALESCE(p.name, 'Товар удален') AS name,
+                       oi.quantity, oi.price, (oi.quantity * oi.price) AS total
+                FROM order_items oi
+                LEFT JOIN products p ON oi.product_id = p.product_id
+                WHERE oi.order_id = %s
+                ORDER BY oi.order_item_id
+            """, (self.order_id,))
+            items = cursor.fetchall()
+            cursor.close()
+        except Exception as e:
+            print(f"Ошибка загрузки состава: {e}")
+            return
+        finally:
+            self.db.release_connection(conn)
+
+        self.items_table.setRowCount(len(items))
+        for row, (order_item_id, name, qty, price, total) in enumerate(items):
+            name_item = QTableWidgetItem(str(name))
+            name_item.setData(Qt.ItemDataRole.UserRole, order_item_id)
+            self.items_table.setItem(row, 0, name_item)
+            self.items_table.setItem(row, 1, QTableWidgetItem(str(qty)))
+            self.items_table.setItem(row, 2, QTableWidgetItem(f"{float(price):.2f} ₽"))
+            self.items_table.setItem(row, 3, QTableWidgetItem(f"{float(total):.2f} ₽"))
+
+    def load_total(self):
+        conn = self.db.get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT COALESCE(SUM(quantity * price), 0) AS total
+                FROM order_items
+                WHERE order_id = %s
+            """, (self.order_id,))
+            res = cursor.fetchone()
+            total = res[0] if res else 0
+            cursor.close()
+        except Exception as e:
+            print(f"Ошибка подсчёта суммы: {e}")
+            return
+        finally:
+            self.db.release_connection(conn)
+        self.total_label.setText(f"Итого: {float(total):.2f} ₽")
+
+    # ===== ЗАДАНИЕ 2.1: удаление позиции =====
+    def remove_item(self):
+        row = self.items_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "Ошибка", "Выберите позицию")
+            return
+        item = self.items_table.item(row, 0)
+        if item is None:
+            return
+        order_item_id = item.data(Qt.ItemDataRole.UserRole)
+        if order_item_id is None:
+            QMessageBox.warning(self, "Ошибка", "Не найден ID позиции")
+            return
+        reply = QMessageBox.question(
+            self, "Удаление позиции",
+            f"Удалить позицию «{item.text()}» из заказа №{self.order_id}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        conn = self.db.get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM order_items WHERE order_item_id = %s", (order_item_id,))
+            conn.commit()
+            cursor.close()
+            QMessageBox.information(self, "Успех", "Позиция удалена")
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при удалении позиции: {e}")
+            return
+        finally:
+            self.db.release_connection(conn)
+        self.load_order_details()
+        self.load_total()
+
+    # ===== из прошлой пары: сохранение клиента/статуса =====
+    def save_order(self):
         client_id = self.client_combo.currentData()
         if client_id is None:
             QMessageBox.warning(self, "Ошибка", "Выберите клиента")
@@ -861,8 +1006,8 @@ class EditOrderDialog(QDialog):
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE orders SET order_date = %s, user_id = %s, status = %s WHERE order_id = %s",
-                (order_date, client_id, status, self.order_id)
+                "UPDATE orders SET user_id = %s, status = %s WHERE order_id = %s",
+                (client_id, status, self.order_id)
             )
             conn.commit()
             cursor.close()
@@ -1083,12 +1228,10 @@ class MainWindow(QMainWindow):
         self.add_order_btn.clicked.connect(self.open_add_order_dialog)
         orders_layout.addWidget(self.add_order_btn)
 
-        # ===== ЗАДАНИЕ 4.1: кнопка «Редактировать» (только админ) =====
         self.edit_order_btn = QPushButton("Редактировать заказ")
         self.edit_order_btn.setStyleSheet("background-color: #1976D2; color: white; padding: 8px; border-radius: 5px; font-weight: bold;")
         self.edit_order_btn.clicked.connect(self.open_edit_order_dialog)
         orders_layout.addWidget(self.edit_order_btn)
-        # =============================================================
 
         self.manager_page = QWidget()
         manager_layout = QVBoxLayout(self.manager_page)
