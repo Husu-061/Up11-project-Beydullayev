@@ -1521,7 +1521,7 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.load_orders()
 
-    # ===== ЗАДАНИЕ 1.1, 2.1: удаление заказа =====
+# ===== ЗАДАНИЕ 1.1: удаление заказа с обработкой ForeignKeyViolation =====
     def delete_order(self, order_id):
         if not order_id:
             QMessageBox.warning(self, "Ошибка", "Выберите заказ")
@@ -1546,12 +1546,18 @@ class MainWindow(QMainWindow):
             cursor.close()
             QMessageBox.information(self, "Успех", f"Заказ №{order_id} удалён")
             self.load_orders()
+        except psycopg2.errors.ForeignKeyViolation:
+            conn.rollback()
+            QMessageBox.critical(
+                self, "Ошибка",
+                "Заказ нельзя удалить: в нём есть позиции"
+            )
         except Exception as e:
             conn.rollback()
             QMessageBox.critical(self, "Ошибка", f"Ошибка при удалении заказа: {e}")
         finally:
             self.db.release_connection(conn)
-    # ==============================================
+# ======================================================================
 
     def add_to_order(self, product_id, size_id):
         if not self.user_id:
